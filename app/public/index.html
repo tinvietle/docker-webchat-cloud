@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Luna Chat</title>
+<style>
+  :root { --bg:#f6f7f9; --fg:#1b1f24; --card:#fff; --muted:#6b7280; --user:#2563eb; --bot:#eef0f3; --line:#e2e5ea; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f1115; --fg:#e7e9ee; --card:#171a21; --muted:#9097a3; --user:#3b82f6; --bot:#232733; --line:#2a2f3a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, sans-serif; }
+  .wrap { max-width:1000px; margin:0 auto; padding:16px; display:grid; gap:16px; grid-template-columns:1fr 260px; }
+  @media (max-width:760px) { .wrap { grid-template-columns:1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; }
+  .chat { display:flex; flex-direction:column; height:calc(100vh - 32px); min-height:420px; }
+  .log { flex:1; overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:10px; }
+  .msg { max-width:80%; padding:8px 12px; border-radius:12px; white-space:pre-wrap; word-wrap:break-word; }
+  .msg.user { align-self:flex-end; background:var(--user); color:#fff; }
+  .msg.assistant { align-self:flex-start; background:var(--bot); }
+  .msg.error { align-self:center; color:#dc2626; background:transparent; }
+  form { display:flex; gap:8px; padding:12px; border-top:1px solid var(--line); }
+  input { flex:1; padding:10px 12px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--fg); font:inherit; }
+  button { padding:10px 16px; border:0; border-radius:8px; background:var(--user); color:#fff; font:inherit; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  .stats { padding:16px; align-self:start; }
+  .stats h2 { margin:0 0 8px; font-size:15px; }
+  .row { display:flex; justify-content:space-between; padding:4px 0; border-bottom:1px solid var(--line); font-size:14px; }
+  .row:last-child { border:0; }
+  .row span:first-child { color:var(--muted); }
+  .sub { margin:12px 0 4px; font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card chat">
+    <div class="log" id="log" aria-live="polite"></div>
+    <form id="form">
+      <input id="input" placeholder="Say something…" autocomplete="off" maxlength="4000" autofocus>
+      <button id="send">Send</button>
+    </form>
+  </div>
+
+  <aside class="card stats">
+    <h2>Token usage</h2>
+    <div class="sub">Last reply</div>
+    <div class="row"><span>Input</span><span id="l-in">–</span></div>
+    <div class="row"><span>Cached input</span><span id="l-cache">–</span></div>
+    <div class="row"><span>Output</span><span id="l-out">–</span></div>
+    <div class="row"><span>Reasoning</span><span id="l-reason">–</span></div>
+    <div class="row"><span>Latency</span><span id="l-ms">–</span></div>
+    <div class="sub">This session</div>
+    <div class="row"><span>Messages</span><span id="t-n">0</span></div>
+    <div class="row"><span>Input</span><span id="t-in">0</span></div>
+    <div class="row"><span>Cached input</span><span id="t-cache">0</span></div>
+    <div class="row"><span>Output</span><span id="t-out">0</span></div>
+    <div class="row"><span>Total</span><span id="t-all">0</span></div>
+    <div class="sub">Model</div>
+    <div class="row"><span id="model">–</span><span></span></div>
+    <div class="sub">Access token</div>
+    <input id="token" type="password" autocomplete="off" placeholder="only if the server asks" style="width:100%">
+  </aside>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const log = $("log"), input = $("input"), send = $("send");
+const history = [];
+const total = { n: 0, input: 0, cached: 0, output: 0 };
+const fmt = (n) => Number(n || 0).toLocaleString();
+
+function add(role, text) {
+  const d = document.createElement("div");
+  d.className = "msg " + role;
+  d.textContent = text;       // textContent, never innerHTML: model output is untrusted
+  log.appendChild(d);
+  log.scrollTop = log.scrollHeight;
+  return d;
+}
+
+function showUsage(u, ms, model) {
+  if (!u) return;
+  $("l-in").textContent = fmt(u.input_tokens);
+  $("l-cache").textContent = fmt(u.cached_input_tokens);
+  $("l-out").textContent = fmt(u.output_tokens);
+  $("l-reason").textContent = fmt(u.reasoning_output_tokens);
+  $("l-ms").textContent = (ms / 1000).toFixed(1) + " s";
+  total.n++; total.input += u.input_tokens || 0;
+  total.cached += u.cached_input_tokens || 0; total.output += u.output_tokens || 0;
+  $("t-n").textContent = total.n;
+  $("t-in").textContent = fmt(total.input);
+  $("t-cache").textContent = fmt(total.cached);
+  $("t-out").textContent = fmt(total.output);
+  $("t-all").textContent = fmt(total.input + total.output);
+  $("model").textContent = model;
+}
+
+$("form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = ""; send.disabled = input.disabled = true;
+  history.push({ role: "user", content: text });
+  add("user", text);
+  const thinking = add("assistant", "…");
+  try {
+    const r = await fetch("/api/chat", {
+      method: "POST",
+      // The token lives only in this page's memory, like the gallery's login. Sent only when typed.
+      headers: Object.assign({ "Content-Type": "application/json" },
+        $("token").value ? { "Authorization": "Bearer " + $("token").value } : {}),
+      body: JSON.stringify({ messages: history }),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || r.statusText);
+    thinking.textContent = data.reply;
+    history.push({ role: "assistant", content: data.reply });
+    showUsage(data.usage, data.ms, data.model);
+  } catch (err) {
+    thinking.remove();
+    history.pop();
+    add("error", "Error: " + err.message);
+  } finally {
+    send.disabled = input.disabled = false; input.focus();
+  }
+});
+</script>
+</body>
+</html>

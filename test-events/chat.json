@@ -1,0 +1,9 @@
+{
+  "version": "2.0",
+  "rawPath": "/api/chat",
+  "rawQueryString": "",
+  "headers": { "content-type": "application/json" },
+  "requestContext": { "http": { "method": "POST", "path": "/api/chat" } },
+  "body": "{\"messages\":[{\"role\":\"user\",\"content\":\"Say hello in 3 words\"}]}",
+  "isBase64Encoded": false
+}

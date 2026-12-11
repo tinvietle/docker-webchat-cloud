@@ -1,0 +1,1 @@
+{ "version": "2.0", "rawPath": "/healthz", "rawQueryString": "", "headers": {}, "requestContext": { "http": { "method": "GET", "path": "/healthz" } }, "isBase64Encoded": false }
