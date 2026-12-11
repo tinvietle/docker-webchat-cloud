@@ -1,0 +1,28 @@
+# Option 2 for running locally: the same container as the long `docker run` command, written down once.
+#
+#   docker compose up --build        build the image and start it  (Ctrl+C to stop)
+#   docker compose down              remove the container
+#
+# Optional settings, set in your terminal before `docker compose up`:
+#   export CODEX_AUTH_FILE=/path/to/auth.json     default: ~/.codex/auth.json
+#   export LOCAL_UID=$(id -u) LOCAL_GID=$(id -g)  default: 1000 / 1000 (needed on macOS, where your id is often 501)
+services:
+  chat:
+    build: ./app
+    ports:
+      - "127.0.0.1:3000:3000"      # only your own computer can reach the page
+    # Run as your own user so the private (0600) auth file can be read.
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    environment:
+      CODEX_MODEL: gpt-6-luna
+      HOME: /home/codex
+    tmpfs:
+      # Writable home for Codex's state: in memory, wiped when the container stops.
+      - /home/codex:uid=${LOCAL_UID:-1000},gid=${LOCAL_GID:-1000},mode=0700
+    secrets:
+      - source: codex_auth
+        target: codex-auth.json    # appears inside the container at /run/secrets/codex-auth.json
+
+secrets:
+  codex_auth:
+    file: ${CODEX_AUTH_FILE:-${HOME}/.codex/auth.json}

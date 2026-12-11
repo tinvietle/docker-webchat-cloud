@@ -17,6 +17,7 @@ student/
 │   ├── entrypoint.sh        runs first: gets your Codex login, then starts the server
 │   ├── fetch-secret.js      reads the login from AWS Secrets Manager (used on Lambda)
 │   └── package.json, package-lock.json
+├── docker-compose.yml   the same local run, written as a file (Option 2 in Part A)
 ├── test-events/    two JSON events for testing the Lambda from the console
 └── README.md       this file
 ```
@@ -42,15 +43,24 @@ Closing the page ends the chat. This "no memory on the server" design is what le
 
 ## Part A. Run it on your computer
 
-### A1. Build the image
-From this folder (`student/`):
+Two ways to start the same container locally. Do **both** once, and compare them.
+You can run either one first, but stop one before starting the other: both use port 3000.
+
+| | Option 1: `docker run` | Option 2: `docker compose` |
+|---|---|---|
+| Commands | `docker build` then a long `docker run` | one: `docker compose up --build` |
+| Settings live in | your command line | `docker-compose.yml` (readable, can be kept in Git) |
+| Good for | seeing every setting, one by one | everyday use |
+
+### Option 1. `docker build` and `docker run`
+
+**1a. Build the image** (from this folder, `student/`):
 ```bash
 docker build -t luna-chat ./app
 ```
 The first build takes a few minutes: it downloads Node, the Codex CLI (about 400 MB) and the AWS SDK.
 
-### A2. Run it, pointing to your `auth.json`
-**Linux / macOS (terminal):**
+**1b. Run it, pointing to your `auth.json`:**
 ```bash
 docker run --rm -p 127.0.0.1:3000:3000 \
   --user "$(id -u):$(id -g)" \
@@ -70,27 +80,48 @@ What each part does:
 | `-e HOME=/tmp/h --tmpfs /tmp...` | A writable scratch folder in memory (Codex stores its state under `$HOME/.codex`) |
 | `--rm` | Deletes the container when it stops. The *image* stays. |
 
+Stop with `Ctrl+C`.
+
 > **Windows (PowerShell).** I could not test Windows or macOS. The same command usually works if you leave out the
 > `--user` line and write the file path the Windows way, for example
 > `-v "${env:USERPROFILE}\.codex\auth.json:/run/secrets/codex-auth.json:ro"`. If you see `Permission denied`, read the
 > troubleshooting table below.
 
-### A3. Use it
+### Option 2. `docker compose`
+
+Open `docker-compose.yml` first: every setting from Option 1 is in it (`ports`, `user`, `environment`, `tmpfs`,
+`secrets`), plus `build: ./app`, which builds the image for you.
+
+```bash
+docker compose up --build        # build and start; Ctrl+C to stop
+docker compose down              # remove the container afterwards
+```
+Optional settings, set in the terminal **before** `docker compose up`:
+```bash
+export CODEX_AUTH_FILE=/path/to/auth.json      # default: ~/.codex/auth.json
+export LOCAL_UID=$(id -u) LOCAL_GID=$(id -g)   # default 1000/1000; on macOS your id is often 501, so set this
+```
+Useful extras: `docker compose logs -f` follows the log, and `docker compose up -d` starts it in the background.
+
+### Use it (both options)
 Open **http://localhost:3000**, type a message, and watch the **Token usage** panel on the right:
 input, cached input, output and reasoning tokens for the last reply, plus session totals and the time taken.
-Stop with `Ctrl+C`.
 
-*Optional password:* add `-e CHAT_TOKEN=pick-something` to the `docker run` command, restart, and type that value into
-the **Access token** field on the page. Without it, anyone who can reach the port can chat.
+*Optional password:* add `-e CHAT_TOKEN=pick-something` to the `docker run` command (Option 1), or
+`CHAT_TOKEN: pick-something` under `environment:` in `docker-compose.yml` (Option 2), restart, and type that value
+into the **Access token** field on the page. Without it, anyone who can reach the port can chat.
 
-### A4. If something goes wrong locally
+**Compare the two.** Which was easier to type? Where would you look to find out which port the app uses? What would
+you change to add a password? This is why teams keep their run settings in a compose file.
+
+### If something goes wrong locally
 | What you see | Cause and fix |
 |---|---|
-| `cp: cannot open '/run/secrets/codex-auth.json' ... Permission denied` | The container user cannot read your `auth.json`. Run the container as yourself with the `--user` option from A2 |
-| `auth_missing` at start-up | The `-v` path is wrong or the file does not exist. Check the left side of the `-v` option |
+| `cp: cannot open '/run/secrets/codex-auth.json' ... Permission denied` | The container user cannot read your `auth.json`. Run the container as yourself: the `--user` option (Option 1), or `LOCAL_UID`/`LOCAL_GID` (Option 2) |
+| `auth_missing` at start-up | The login path is wrong or the file does not exist. Check the left side of the `-v` option (Option 1) or `CODEX_AUTH_FILE` (Option 2) |
 | `auth_invalid_json` | The file is not valid JSON. Run `codex login` again |
 | Chat answers with a login or authorization error | Your ChatGPT login expired or rotated: run `codex login`, then restart the container |
-| `port is already allocated` | Something else uses port 3000. Change the left number: `-p 127.0.0.1:3001:3000` |
+| `port is already allocated` | Something else uses port 3000 (maybe the other option is still running). Stop it, or change the left number: `-p 127.0.0.1:3001:3000` / `"127.0.0.1:3001:3000"` in the compose file |
 | The first reply is slow | Normal: Codex starts up on the first message. Later replies are faster |
 
 > Because ChatGPT logins rotate, using the same login in the container and in your normal Codex at the same time
@@ -132,7 +163,7 @@ The image is the same, with four additions so it also works on Lambda:
 | `HOME=/tmp` (you set it) | Lambda's filesystem is read-only except `/tmp`, and Codex writes its state under `$HOME/.codex`. |
 
 ### Stage 1. Build the image
-You already built `luna-chat` in A1. For Lambda it must be a **plain** image. Build it again with two extra flags:
+You already built `luna-chat` in Option 1. For Lambda it must be a **plain** image. Build it again with two extra flags:
 ```bash
 docker build --provenance=false --sbom=false -t luna-chat-lambda ./app
 ```
