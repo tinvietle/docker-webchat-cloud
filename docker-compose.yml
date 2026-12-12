@@ -25,4 +25,4 @@ services:
 
 secrets:
   codex_auth:
-    file: ${CODEX_AUTH_FILE:-${HOME}/.codex/auth.json}
+    file: ${CODEX_AUTH_FILE:-${HOME:-${USERPROFILE}}/.codex/auth.json}
