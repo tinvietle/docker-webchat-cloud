@@ -18,6 +18,7 @@ student/
 │   ├── fetch-secret.js      reads the login from AWS Secrets Manager (used on Lambda)
 │   └── package.json, package-lock.json
 ├── docker-compose.yml   the same local run, written as a file (Option 2 in Part A)
+├── .gitattributes  keeps shell scripts on Unix line endings, also when cloned on Windows
 ├── test-events/    two JSON events for testing the Lambda from the console
 └── README.md       this file
 ```
@@ -82,10 +83,22 @@ What each part does:
 
 Stop with `Ctrl+C`.
 
-> **Windows (PowerShell).** I could not test Windows or macOS. The same command usually works if you leave out the
-> `--user` line and write the file path the Windows way, for example
-> `-v "${env:USERPROFILE}\.codex\auth.json:/run/secrets/codex-auth.json:ro"`. If you see `Permission denied`, read the
-> troubleshooting table below.
+**Windows (PowerShell).** Four things differ from the Linux/macOS command above:
+
+```powershell
+docker run --rm -p 127.0.0.1:3000:3000 `
+  -e HOME=/tmp/h --tmpfs /tmp:exec,mode=1777 `
+  -v "$env:USERPROFILE\.codex\auth.json:/run/secrets/codex-auth.json:ro" `
+  luna-chat
+```
+* The line continuation is a **backtick** `` ` ``, not a backslash.
+* There is **no `--user`** line (`id` does not exist on Windows). Docker Desktop mounts Windows files so the container can read them.
+* The path **left** of the first colon is a Windows path (`$env:USERPROFILE` is `C:\Users\<you>`). The path on the **right** stays a Linux path.
+* Use **PowerShell or WSL2**, not Git Bash: Git Bash rewrites `/run/secrets/...` into a Windows path and the mount breaks
+  (`MSYS_NO_PATHCONV=1` before the command avoids that).
+
+> Tested on Linux and Windows. macOS was not tested: the Linux command should work there, and for Option 2 set
+> `LOCAL_UID` and `LOCAL_GID` as shown below.
 
 ### Option 2. `docker compose`
 
@@ -100,6 +113,11 @@ Optional settings, set in the terminal **before** `docker compose up`:
 ```bash
 export CODEX_AUTH_FILE=/path/to/auth.json      # default: ~/.codex/auth.json
 export LOCAL_UID=$(id -u) LOCAL_GID=$(id -g)   # default 1000/1000; on macOS your id is often 501, so set this
+```
+**Windows (PowerShell):** nothing is needed for the default. The compose file uses `~/.codex/auth.json` when `HOME`
+is set, and `%USERPROFILE%\.codex\auth.json` when it is not. To use another file:
+```powershell
+$env:CODEX_AUTH_FILE = "C:\path\to\auth.json"
 ```
 Useful extras: `docker compose logs -f` follows the log, and `docker compose up -d` starts it in the background.
 
@@ -118,7 +136,9 @@ you change to add a password? This is why teams keep their run settings in a com
 | What you see | Cause and fix |
 |---|---|
 | `cp: cannot open '/run/secrets/codex-auth.json' ... Permission denied` | The container user cannot read your `auth.json`. Run the container as yourself: the `--user` option (Option 1), or `LOCAL_UID`/`LOCAL_GID` (Option 2) |
-| `auth_missing` at start-up | The login path is wrong or the file does not exist. Check the left side of the `-v` option (Option 1) or `CODEX_AUTH_FILE` (Option 2) |
+| Container stops at once with `exec /usr/local/bin/entrypoint.sh: no such file or directory` (Windows) | `entrypoint.sh` was cloned with Windows line endings (CRLF). The repository's `.gitattributes` prevents this for a fresh clone: delete your copy, clone again, then rebuild the image (`docker build --no-cache -t luna-chat ./app`) |
+| `auth.json` not found on Windows | Look in `C:\Users\<you>\.codex\`. If the folder has no `auth.json`, Codex may keep your login in the Windows credential store instead of a file: ask the instructor |
+| Mount fails or the path looks odd in Git Bash | Use PowerShell or WSL2, or set `MSYS_NO_PATHCONV=1` (see Option 1) |
 | `auth_invalid_json` | The file is not valid JSON. Run `codex login` again |
 | Chat answers with a login or authorization error | Your ChatGPT login expired or rotated: run `codex login`, then restart the container |
 | `port is already allocated` | Something else uses port 3000 (maybe the other option is still running). Stop it, or change the left number: `-p 127.0.0.1:3001:3000` / `"127.0.0.1:3001:3000"` in the compose file |
