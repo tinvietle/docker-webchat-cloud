@@ -19,6 +19,14 @@
   .msg { max-width:80%; padding:8px 12px; border-radius:12px; white-space:pre-wrap; word-wrap:break-word; }
   .msg.user { align-self:flex-end; background:var(--user); color:#fff; }
   .msg.assistant { align-self:flex-start; background:var(--bot); }
+  .msg.waiting { display:flex; align-items:center; gap:10px; color:var(--muted); }
+  .dots { display:inline-flex; gap:5px; }
+  .dots i { width:8px; height:8px; border-radius:50%; background:var(--muted); animation:bounce 1.2s ease-in-out infinite; }
+  .dots i:nth-child(2) { animation-delay:.15s; }
+  .dots i:nth-child(3) { animation-delay:.3s; }
+  @keyframes bounce { 0%,60%,100% { transform:translateY(0); opacity:.4; } 30% { transform:translateY(-6px); opacity:1; } }
+  .waiting .note { font-size:13px; }
+  @media (prefers-reduced-motion: reduce) { .dots i { animation:pulse 1.6s ease-in-out infinite; } @keyframes pulse { 50% { opacity:1; } 0%,100% { opacity:.3; } } }
   .msg.error { align-self:center; color:#dc2626; background:transparent; }
   form { display:flex; gap:8px; padding:12px; border-top:1px solid var(--line); }
   input { flex:1; padding:10px 12px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--fg); font:inherit; }
@@ -96,6 +104,27 @@ function showUsage(u, ms, model) {
   $("model").textContent = model;
 }
 
+// A message that shows bouncing dots and a running timer while the reply is on its way.
+// The first message after a quiet period can take much longer (the server may be starting up),
+// so after a few seconds it says so instead of leaving the user guessing.
+function addWaiting() {
+  const d = add("assistant", "");
+  d.classList.add("waiting");
+  const dots = document.createElement("span");
+  dots.className = "dots"; dots.setAttribute("role", "status"); dots.setAttribute("aria-label", "Thinking");
+  dots.innerHTML = "<i></i><i></i><i></i>";            // fixed markup, no model output involved
+  const note = document.createElement("span");
+  note.className = "note";
+  d.append(dots, note);
+  const t0 = Date.now();
+  const timer = setInterval(() => {
+    const s = Math.floor((Date.now() - t0) / 1000);
+    note.textContent = s < 1 ? "" : s < 6 ? s + " s" : s + " s · still working, the first message can take longer";
+  }, 500);
+  d.stopWaiting = () => { clearInterval(timer); d.classList.remove("waiting"); };
+  return d;
+}
+
 $("form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = input.value.trim();
@@ -103,7 +132,7 @@ $("form").addEventListener("submit", async (e) => {
   input.value = ""; send.disabled = input.disabled = true;
   history.push({ role: "user", content: text });
   add("user", text);
-  const thinking = add("assistant", "…");
+  const thinking = addWaiting();
   try {
     const r = await fetch("/api/chat", {
       method: "POST",
@@ -114,10 +143,12 @@ $("form").addEventListener("submit", async (e) => {
     });
     const data = await r.json();
     if (!r.ok) throw new Error(data.error || r.statusText);
-    thinking.textContent = data.reply;
+    thinking.stopWaiting();
+    thinking.textContent = data.reply;      // also removes the dots
     history.push({ role: "assistant", content: data.reply });
     showUsage(data.usage, data.ms, data.model);
   } catch (err) {
+    thinking.stopWaiting();
     thinking.remove();
     history.pop();
     add("error", "Error: " + err.message);
